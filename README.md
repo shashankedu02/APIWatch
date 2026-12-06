@@ -40,7 +40,18 @@ APIWatch makes requests to URLs a user types in, so the destination must be publ
 
 ## API
 
-`GET /api/health`, `GET/POST /api/endpoints`, `GET/DELETE /api/endpoints/{id}`, `POST /api/endpoints/{id}/check`, `POST /api/check-all`, `GET /api/endpoints/{id}/history`, `GET /api/dashboard/stats`.
+`GET /api/health`, `GET/POST /api/endpoints`, `GET/DELETE /api/endpoints/{id}`, `POST /api/endpoints/{id}/check`, `POST /api/check-all`, `GET /api/endpoints/{id}/history`, `GET /api/endpoints/{id}/stats`, `GET /api/dashboard/stats`.
+
+## Statistics, and exactly what they mean
+
+`GET /api/endpoints/{id}/stats` returns availability and latency percentiles for the last 1 hour, 24 hours and 7 days, plus the recent incidents. Everything is computed from checks APIWatch recorded, with these definitions so any number can be reproduced by hand:
+
+- **Availability** is successful checks divided by all checks in the window. It describes the checks APIWatch made, not the service's true uptime: an outage between two checks is not seen. With no checks in a window the value is `null`, never 100.
+- **p50 / p95 latency** use the nearest-rank method over the *successful* checks in the window (no interpolation; p95 of 20 values is the 19th smallest). Failed checks are counted but left out of latency, because a timeout's elapsed time says nothing about how fast the service answers.
+- **Incident** is a run of consecutive failed checks, from the first failure to the next success (or ongoing). Its duration is limited by how often checks run; it is not a measured outage length.
+- **Retention:** set `APIWATCH_RETENTION_DAYS` to delete checks older than that many days each time a check is recorded. Unset keeps everything.
+
+The definitions are in `backend/app/stats.py` and tested with fixed data in `backend/tests/test_stats.py`. Nothing here is a reliability claim about any service.
 
 ## Run
 

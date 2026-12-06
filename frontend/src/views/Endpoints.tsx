@@ -29,6 +29,22 @@ export function Endpoints({ endpoints, form, onForm, onAdd, onCheck, onDelete, o
           <option>POST</option>
         </select>
         <input type="number" min="1" max="30" value={form.timeout} onChange={(e) => onForm({ ...form, timeout: Number(e.target.value) })} />
+        <input
+          type="number"
+          min="30"
+          max="86400"
+          aria-label="Check every (seconds, optional)"
+          placeholder="Every N s (30+, optional)"
+          value={form.interval_seconds}
+          onChange={(e) => onForm({ ...form, interval_seconds: e.target.value })}
+        />
+        <input
+          type="url"
+          aria-label="Alert webhook URL (optional)"
+          placeholder="Alert webhook (optional)"
+          value={form.webhook_url}
+          onChange={(e) => onForm({ ...form, webhook_url: e.target.value })}
+        />
         <button className="primary">
           <Plus size={16} /> Add endpoint
         </button>
@@ -43,6 +59,10 @@ export function Endpoints({ endpoints, form, onForm, onAdd, onCheck, onDelete, o
                 <b>{endpoint.name}</b>
                 <small>
                   {endpoint.method} · {endpoint.url}
+                </small>
+                <small>
+                  {endpoint.interval_seconds ? `auto-check every ${endpoint.interval_seconds}s` : "manual checks only"}
+                  {endpoint.has_webhook ? ` · alerts to ${endpoint.webhook_url}` : ""}
                 </small>
               </div>
               <span className={status.cls}>{status.text}</span>

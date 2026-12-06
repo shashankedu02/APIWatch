@@ -46,7 +46,7 @@ APIWatch makes requests to URLs a user types in, so the destination must be publ
 
 ## Scheduled checks and alerts (opt-in)
 
-Nothing runs in the background by default. To check automatically, start the server with `APIWATCH_SCHEDULER=1` and give an endpoint an `interval_seconds` (30 to 86,400):
+The Endpoints form has optional fields for the check interval and the alert webhook (the list shows the interval and only the webhook's host). Nothing runs in the background by default. To check automatically, start the server with `APIWATCH_SCHEDULER=1` and give an endpoint an `interval_seconds` (30 to 86,400):
 
 - Only endpoints with an interval are scheduled. At most 5 are checked per 5-second tick, most overdue first, and an endpoint is never checked twice at once.
 - Scheduled checks use the same pinned, SSRF-guarded client as manual checks. A check that cannot run (for example a stored URL that no longer passes the guard) is recorded as a failed check; the raw error text is not stored.

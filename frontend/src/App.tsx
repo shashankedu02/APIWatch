@@ -2,7 +2,7 @@ import { RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { api, jsonRequest } from "./api";
-import { EMPTY_FORM, TABS } from "./types";
+import { EMPTY_FORM, TABS, formBody } from "./types";
 import type { Endpoint, EndpointForm, Stats, Tab } from "./types";
 import { Endpoints } from "./views/Endpoints";
 import { Overview } from "./views/Overview";
@@ -47,7 +47,7 @@ export default function App() {
   const addEndpoint = (event: FormEvent) => {
     event.preventDefault();
     void act(async () => {
-      await api("/endpoints", jsonRequest("POST", form));
+      await api("/endpoints", jsonRequest("POST", formBody(form)));
       setForm(EMPTY_FORM);
     });
   };

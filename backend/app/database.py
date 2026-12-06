@@ -10,6 +10,13 @@ def db_path() -> Path:
     return Path(os.environ.get("APIWATCH_DB_PATH", DEFAULT_DB))
 
 
+SCHEMA_VERSION = 2  # 0: first release; 1: + interval_seconds; 2: + webhook_url (also recorded in PRAGMA user_version)
+
+
+class SchemaTooNew(RuntimeError):
+    """The file was written by a newer APIWatch. Running on it could corrupt or hide data, so it is refused."""
+
+
 def connect():
     db = sqlite3.connect(db_path())
     db.row_factory = sqlite3.Row
@@ -22,11 +29,18 @@ def connect():
 
 def _migrate(db) -> None:
     """Add the columns introduced after the first release. Old databases keep working; existing rows get NULL (manual checks only, no webhook)."""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        db.close()
+        raise SchemaTooNew(f"This database has schema version {version}; this APIWatch understands up to {SCHEMA_VERSION}. Upgrade APIWatch or restore an older backup.")
     have = {r["name"] for r in db.execute("PRAGMA table_info(endpoints)")}
     if "interval_seconds" not in have:
         db.execute("ALTER TABLE endpoints ADD COLUMN interval_seconds INTEGER")
     if "webhook_url" not in have:
         db.execute("ALTER TABLE endpoints ADD COLUMN webhook_url TEXT")
+    if version != SCHEMA_VERSION:
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # an int constant, never user input
+        db.commit()
 
 
 def row(row):

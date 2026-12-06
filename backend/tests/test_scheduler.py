@@ -128,3 +128,39 @@ def test_an_unreadable_last_checked_does_not_stop_the_other_endpoints():
 def test_a_last_check_in_the_future_is_not_due():
     future = {"id": 1, "interval_seconds": 60, "last_checked": (NOW + timedelta(hours=1)).isoformat()}
     assert scheduler.pick_due([future], NOW) == []
+
+
+def test_cancelling_a_run_mid_check_releases_the_endpoint_so_the_next_run_checks_it_again():
+    """A shutdown or restart while a check is running must not leave the endpoint marked 'in flight' forever."""
+    import asyncio
+    from datetime import datetime, timezone
+
+    from app import database, scheduler
+
+    with database.connect() as db:
+        db.execute("INSERT INTO endpoints(name,url,method,timeout,created_at,interval_seconds) VALUES('a','https://example.com','GET',5,'2026-01-01T00:00:00+00:00',30)")
+    now = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    started = asyncio.Event()
+
+    async def slow(endpoint):
+        started.set()
+        await asyncio.sleep(60)
+
+    async def scenario():
+        task = asyncio.create_task(scheduler.run_once(slow, now=now, notify=lambda e: None))
+        await started.wait()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        assert scheduler._in_flight == set()
+        seen = []
+
+        async def quick(endpoint):
+            seen.append(endpoint["id"])
+
+        await scheduler.run_once(quick, now=now, notify=lambda e: None)
+        return seen
+
+    assert asyncio.run(scenario()) == [1]

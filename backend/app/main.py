@@ -5,9 +5,10 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import alerts, database, scheduler
+from . import alerts, database, guard, metrics, scheduler
 from . import stats as statistics
 from .security import validate_url
 from .services import check
@@ -26,6 +27,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="APIWatch", description="Local API health and performance monitor", lifespan=lifespan)
+app.middleware("http")(guard.guard)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -55,6 +57,12 @@ def public(item: dict | None):
     return shown
 
 
+@app.get("/api/metrics", response_class=PlainTextResponse)
+def prometheus_metrics():
+    """Prometheus text format; ids only, never names or URLs. Needs the API key when one is configured."""
+    return metrics.collect()
+
+
 @app.get("/api/endpoints")
 def list_endpoints():
     return [public(e) for e in database.endpoints()]
@@ -66,6 +74,8 @@ def create_endpoint(body: EndpointIn):
     webhook = validate_url(body.webhook_url) if body.webhook_url else None
     now = datetime.now(timezone.utc).isoformat()
     with database.connect() as db:
+        if db.execute("SELECT COUNT(*) FROM endpoints").fetchone()[0] >= guard.max_endpoints():
+            raise HTTPException(409, "Endpoint limit reached.")
         cur = db.execute(
             "INSERT INTO endpoints(name,url,method,timeout,created_at,interval_seconds,webhook_url) VALUES(?,?,?,?,?,?,?)",
             (body.name.strip(), url, body.method, body.timeout, now, body.interval_seconds, webhook),

@@ -28,6 +28,9 @@ MAX_REDIRECTS = 4
 MAX_URL_CHARS = 2048
 USER_AGENT = "APIWatch/1.1"
 
+# Public-looking addresses that cloud platforms use for their own services (ipaddress calls them global, so they need an explicit entry).
+PLATFORM_ADDRESSES = {ipaddress.ip_address("168.63.129.16")}  # Azure WireServer / host agent
+
 Resolver = Callable[[str, int], list[str]]
 
 
@@ -70,7 +73,7 @@ def is_public_ip(address: str) -> bool:
             return is_public_ip(str(ipaddress.IPv4Address((int(ip) >> 80) & 0xFFFFFFFF)))
         if ip in ipaddress.ip_network("2001::/32"):  # Teredo
             return False
-    return ip.is_global and not ip.is_multicast
+    return ip.is_global and not ip.is_multicast and ip not in PLATFORM_ADDRESSES
 
 
 @dataclass(frozen=True)

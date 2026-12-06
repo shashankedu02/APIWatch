@@ -103,9 +103,13 @@ cd frontend; pnpm run build
 
 Backend tests use a temporary database per test and replace DNS and the network, so they run offline and in any order. CI runs lint, the backend tests (Python 3.11 and 3.13) and the frontend type-check and build.
 
+## More documentation
+
+[Security notes and the SSRF corpus](docs/SECURITY.md) · [Failure drills](docs/FAILURE_DRILLS.md) · [Backup and restore](docs/BACKUP.md) · [Performance, with the machine and what is not measured](docs/PERFORMANCE.md). Optional access control: set `APIWATCH_API_KEY` (see the security notes). Prometheus metrics at `/api/metrics`.
+
 ## Limitations
 
-This is a local monitor with an optional small scheduler, not a production scheduler or uptime SLA service. It makes no uptime or reliability claim. The SSRF guard's limits are listed above. Screenshots are not included yet; they will be added only from the running app.
+This is a local monitor with an optional small scheduler, not a production scheduler or uptime SLA service. It makes no uptime or reliability claim. The SSRF guard's limits are listed above. Screenshots are not committed yet: a CI job renders the real UI against labelled DEMO data and uploads them as a build artifact; they will be added to the repository from that artifact, not drawn by hand.
 
 ## Alert and scheduler checks added later
 

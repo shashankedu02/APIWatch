@@ -73,3 +73,41 @@ jobs:
           curl -fs http://127.0.0.1:8000/api/endpoints | grep -q '"name":"ci"'
           docker logs aw | tail -5
 
+
+  screenshots:
+    name: Screenshots of the app on DEMO data (artifact)
+    runs-on: ubuntu-latest
+    continue-on-error: true  # produces pictures only; a failure here must not mark the code as broken
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm run build
+        working-directory: frontend
+      - name: Seed DEMO data, start the app, take screenshots
+        env:
+          APIWATCH_DB_PATH: ${{ runner.temp }}/demo.db
+          APIWATCH_STATIC_DIR: ${{ github.workspace }}/frontend/dist
+        run: |
+          python scripts/seed_demo.py
+          (cd backend && python -m uvicorn app.main:app --port 8000 &) 
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/health && break; sleep 1; done
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          node scripts/screenshots.mjs http://127.0.0.1:8000 shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apiwatch-screenshots-demo-data
+          path: shots/*.png

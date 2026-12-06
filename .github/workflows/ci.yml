@@ -32,7 +32,7 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
-      - name: Test (offline: DNS and the network are replaced)
+      - name: Test (offline - DNS and the network are replaced)
         run: pytest -v
 
   frontend:

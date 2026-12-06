@@ -73,3 +73,23 @@ def test_bad_configuration_values_fall_back_to_defaults(monkeypatch):
     monkeypatch.setenv("APIWATCH_RATE_LIMIT", "lots")
     monkeypatch.setenv("APIWATCH_MAX_ENDPOINTS", "-4")
     assert guard.rate_limit_per_minute() == 600 and guard.max_endpoints() == 1
+
+
+def test_unknown_host_is_refused_but_star_allows_any(monkeypatch):
+    """DNS rebinding: a hostile page reaches 127.0.0.1 but sends its own host name."""
+    assert client.get("/api/health", headers={"host": "evil.example.com"}).status_code == 400
+    assert client.get("/api/endpoints", headers={"host": "localhost:8000"}).status_code == 200
+    assert client.get("/api/endpoints", headers={"host": "[::1]:8000"}).status_code == 200
+    monkeypatch.setenv("APIWATCH_ALLOWED_HOSTS", "*")
+    assert client.get("/api/health", headers={"host": "anything.example"}).status_code == 200
+
+
+def test_host_name_parsing():
+    assert guard.host_name("LocalHost:8000") == "localhost"
+    assert guard.host_name("[::1]:8000") == "[::1]"
+    assert guard.host_name("") == ""
+
+
+def test_chunked_writes_are_refused():
+    response = client.post("/api/endpoints", content=b"{}", headers={"transfer-encoding": "chunked", "content-type": "application/json"})
+    assert response.status_code == 411

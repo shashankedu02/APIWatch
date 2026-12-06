@@ -5,9 +5,10 @@ All three are off or generous by default so a local single-user install works un
   APIWATCH_API_KEY       if set, every /api request except /api/health must send it in the X-API-Key header (compared in constant time)
   APIWATCH_RATE_LIMIT    changing requests (POST, DELETE) allowed per minute per client address; default 600, 0 turns it off
   APIWATCH_MAX_ENDPOINTS endpoints that may be created; default 500 (checked in main.py)
+  APIWATCH_ALLOWED_HOSTS host names served, comma separated; default localhost,127.0.0.1,[::1]. "*" turns the check off. Stops DNS rebinding.
 
 The rate limit is in memory and per process, and "client address" is the TCP peer: behind a reverse proxy every request shares the proxy's
-address, so put the limit in the proxy instead. Request size is judged from Content-Length; a request without one is not size-checked here.
+address, so put the limit in the proxy instead. Request size is judged from Content-Length; a changing request without one (chunked) is refused with 411.
 """
 
 from __future__ import annotations
@@ -26,6 +27,20 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 def api_key() -> str | None:
     return os.environ.get("APIWATCH_API_KEY") or None
+
+
+def allowed_hosts() -> set[str]:
+    raw = os.environ.get("APIWATCH_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]")
+    return {h.strip().lower() for h in raw.split(",") if h.strip()}
+
+
+def host_name(header: str) -> str:
+    """The host without its port; understands [::1]:8000."""
+    header = header.strip().lower()
+    if header.startswith("["):
+        end = header.find("]")
+        return header[: end + 1] if end != -1 else header
+    return header.split(":", 1)[0]
 
 
 def key_ok(provided: str | None, expected: str) -> bool:
@@ -74,12 +89,17 @@ window = SlidingWindow()
 
 
 async def guard(request: Request, call_next):
+    hosts = allowed_hosts()
+    if "*" not in hosts and host_name(request.headers.get("host", "")) not in hosts:
+        return JSONResponse({"detail": "Invalid host header."}, status_code=400)
     path = request.url.path
     if path.startswith("/api") and path != "/api/health":
         expected = api_key()
         if expected and not key_ok(request.headers.get("x-api-key"), expected):
             return JSONResponse({"detail": "A valid X-API-Key header is required."}, status_code=401)
         if request.method in WRITE_METHODS:
+            if "chunked" in request.headers.get("transfer-encoding", "").lower():
+                return JSONResponse({"detail": "Send a Content-Length; chunked uploads are not accepted."}, status_code=411)
             try:
                 size = int(request.headers.get("content-length", "0"))
             except ValueError:

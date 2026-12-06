@@ -1,5 +1,6 @@
-fastapi==0.115.6
+# Runtime only (this is what Docker installs). Tests and linting use requirements-dev.txt.
+# FastAPI 0.115.x pinned Starlette below 0.42, which has CVE-2025-62727 (Range-header DoS) and, on Windows, CVE-2026-48818 (StaticFiles UNC path).
+fastapi==0.163.0
+starlette>=1.1.0
 uvicorn[standard]==0.34.0
-pydantic==2.10.4
-httpx==0.28.1
-pytest==8.3.4
+pydantic==2.13.5

@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -5,12 +7,24 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from . import database
+from . import alerts, database, scheduler
 from . import stats as statistics
 from .security import validate_url
 from .services import check
 
-app = FastAPI(title="APIWatch", description="Local API health and performance monitor")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """The scheduler only runs when APIWATCH_SCHEDULER=1; otherwise APIWatch checks only when asked."""
+    task = asyncio.create_task(scheduler.loop(check)) if scheduler.enabled() else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+
+
+app = FastAPI(title="APIWatch", description="Local API health and performance monitor", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -19,6 +33,10 @@ class EndpointIn(BaseModel):
     url: str = Field(max_length=2048)
     method: Literal["GET", "POST", "HEAD"] = "GET"
     timeout: float = Field(5, ge=1, le=30)
+    interval_seconds: int | None = Field(
+        None, ge=scheduler.MIN_INTERVAL_SECONDS, le=scheduler.MAX_INTERVAL_SECONDS, description="Check automatically every N seconds (needs APIWATCH_SCHEDULER=1). Empty means manual checks only."
+    )
+    webhook_url: str | None = Field(None, max_length=2048, description="Optional URL called with a JSON body when the endpoint goes down or recovers.")
 
 
 @app.get("/api/health")
@@ -26,19 +44,33 @@ def health():
     return {"status": "ok", "service": "APIWatch"}
 
 
+def public(item: dict | None):
+    """API view of an endpoint: the webhook URL (often a secret) is replaced by its host."""
+    if item is None:
+        return None
+    shown = dict(item)
+    shown["has_webhook"] = bool(shown.get("webhook_url"))
+    shown["webhook_url"] = alerts.mask_webhook(shown.get("webhook_url"))
+    return shown
+
+
 @app.get("/api/endpoints")
 def list_endpoints():
-    return database.endpoints()
+    return [public(e) for e in database.endpoints()]
 
 
 @app.post("/api/endpoints", status_code=201)
 def create_endpoint(body: EndpointIn):
     url = validate_url(str(body.url))
+    webhook = validate_url(body.webhook_url) if body.webhook_url else None
     now = datetime.now(timezone.utc).isoformat()
     with database.connect() as db:
-        cur = db.execute("INSERT INTO endpoints(name,url,method,timeout,created_at) VALUES(?,?,?,?,?)", (body.name.strip(), url, body.method, body.timeout, now))
+        cur = db.execute(
+            "INSERT INTO endpoints(name,url,method,timeout,created_at,interval_seconds,webhook_url) VALUES(?,?,?,?,?,?,?)",
+            (body.name.strip(), url, body.method, body.timeout, now, body.interval_seconds, webhook),
+        )
         id = cur.lastrowid
-    return database.endpoint(id)
+    return public(database.endpoint(id))
 
 
 @app.get("/api/endpoints/{id}")
@@ -46,7 +78,7 @@ def get_endpoint(id: int):
     value = database.endpoint(id)
     if not value:
         raise HTTPException(404, "Endpoint not found.")
-    return value | {"history": database.history(id)}
+    return public(value) | {"history": database.history(id)}
 
 
 @app.delete("/api/endpoints/{id}", status_code=204)
@@ -80,6 +112,13 @@ def endpoint_history(id: int):
     if not database.endpoint(id):
         raise HTTPException(404, "Endpoint not found.")
     return database.history(id)
+
+
+@app.get("/api/endpoints/{id}/alerts")
+def endpoint_alerts(id: int):
+    if not database.endpoint(id):
+        raise HTTPException(404, "Endpoint not found.")
+    return database.alerts_for(id)
 
 
 @app.get("/api/endpoints/{id}/stats")

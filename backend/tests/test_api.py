@@ -135,3 +135,45 @@ def test_endpoint_stats_from_recorded_checks():
     assert hour["p50_ms"] == 200.0 and hour["p95_ms"] == 300.0
     assert len(body["incidents"]) == 1 and body["incidents"][0]["ongoing"] is False
     assert client.get("/api/endpoints/9999/stats").status_code == 404
+
+
+def test_webhook_url_is_validated_and_never_returned():
+    bad = add("Hooked", webhook_url="http://127.0.0.1/hook")
+    assert bad.status_code == 422
+    good = add("Hooked", webhook_url="https://hooks.example.com/T123/SECRETPATH", interval_seconds=60)
+    assert good.status_code == 201
+    body = good.json()
+    assert body["has_webhook"] is True and body["webhook_url"] == "https://hooks.example.com/…"
+    assert "SECRETPATH" not in good.text
+    assert "SECRETPATH" not in client.get("/api/endpoints").text
+    assert "SECRETPATH" not in client.get(f"/api/endpoints/{body['id']}").text
+    assert database.endpoint(body["id"])["webhook_url"].endswith("SECRETPATH")  # stored in full, used only server-side
+
+
+def test_interval_has_a_floor_and_a_ceiling():
+    assert add("Fast", interval_seconds=5).status_code == 422
+    assert add("Slow", interval_seconds=10**7).status_code == 422
+    assert add("Ok", interval_seconds=30).json()["interval_seconds"] == 30
+    assert add("Manual").json()["interval_seconds"] is None
+
+
+def test_alert_history_endpoint():
+    endpoint_id = add("Docs", webhook_url="https://hooks.example.com/x").json()["id"]
+    assert client.get(f"/api/endpoints/{endpoint_id}/alerts").json() == []
+    database.record_alert(endpoint_id, "down", "2026-12-06T10:00:00+00:00")
+    assert client.get(f"/api/endpoints/{endpoint_id}/alerts").json()[0]["kind"] == "down"
+    assert client.get("/api/endpoints/9999/alerts").status_code == 404
+
+
+def test_an_old_database_is_upgraded_without_losing_rows(tmp_path, monkeypatch):
+    import sqlite3
+
+    old = tmp_path / "old.db"
+    db = sqlite3.connect(old)
+    db.execute("CREATE TABLE endpoints(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,url TEXT NOT NULL,method TEXT NOT NULL,timeout REAL NOT NULL,created_at TEXT NOT NULL)")
+    db.execute("INSERT INTO endpoints(name,url,method,timeout,created_at) VALUES('legacy','https://example.com','GET',5,'t')")
+    db.commit()
+    db.close()
+    monkeypatch.setenv("APIWATCH_DB_PATH", str(old))
+    rows = client.get("/api/endpoints").json()
+    assert rows[0]["name"] == "legacy" and rows[0]["interval_seconds"] is None and rows[0]["has_webhook"] is False

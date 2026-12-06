@@ -10,7 +10,7 @@ try {
   await desktop.goto(base, { waitUntil: "networkidle" });
   await desktop.waitForSelector("text=DEMO", { timeout: 15000 });
   await desktop.screenshot({ path: `${out}/overview.png` });
-  for (const tab of ["Endpoints", "History", "Alerts"]) {
+  for (const tab of ["Endpoints", "Analytics", "History", "Settings"]) {
     const button = desktop.locator("aside button", { hasText: new RegExp(tab, "i") }).first();
     if (await button.count()) {
       await button.click();

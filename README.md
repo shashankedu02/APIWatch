@@ -28,9 +28,9 @@ flowchart LR
 docker compose up --build        # then open http://127.0.0.1:8000
 ```
 
-One image builds the web UI and serves it together with the API; the SQLite file lives in the `apiwatch-data` volume. The port is published on `127.0.0.1` only because **APIWatch has no login**: do not expose it to a network. Set `APIWATCH_SCHEDULER=1` in `docker-compose.yml` for automatic checks. The container runs as a non-root user and has a health check.
+One image builds the web UI and serves it together with the API; the SQLite file lives in the `apiwatch-data` volume. The port is published on `127.0.0.1` only because **APIWatch has no login**: do not expose it to a network. Set `APIWATCH_SCHEDULER=1` in `docker-compose.yml` for automatic checks. The container runs as a non-root user with a health check, a read-only root filesystem (only `/data` and `/tmp` are writable), all Linux capabilities dropped and `no-new-privileges`.
 
-Verification: `backend/tests/test_static.py` tests the UI serving (the API keeps priority over the UI; off unless `APIWATCH_STATIC_DIR` is set), and the `docker` job in CI builds the image, starts it, and checks `/api/health`, the UI page, a 404 for an unknown API path and a non-root user. I could not run Docker or the backend tests where this was written (no Docker daemon, FastAPI not installed), so those results are CI's, not a local run. Not tested: a real `docker compose up` on a desktop, ARM images.
+Verification: `backend/tests/test_static.py` tests the UI serving (the API keeps priority over the UI; off unless `APIWATCH_STATIC_DIR` is set), and the `docker` job in CI builds the image, starts it, and checks `/api/health`, the UI page, a 404 for an unknown API path, a non-root user, and that the database still accepts a write under those restrictions (read-only filesystem, no capabilities). I could not run Docker where this was written (no Docker daemon), and FastAPI was not installed there, so the API, static-serving and Docker results are CI's, not a local run (the alert and scheduler tests did run locally). Not tested: a real `docker compose up` on a desktop, ARM images.
 
 ## How the SSRF guard works
 
@@ -106,3 +106,7 @@ Backend tests use a temporary database per test and replace DNS and the network,
 ## Limitations
 
 This is a local monitor with an optional small scheduler, not a production scheduler or uptime SLA service. It makes no uptime or reliability claim. The SSRF guard's limits are listed above. Screenshots are not included yet; they will be added only from the running app.
+
+## Alert and scheduler checks added later
+
+`backend/tests/test_alert_simulation.py` runs 40 seeded random check histories (with random webhook failures) through the real alert logic and asserts: alerts alternate down/recovered starting with down; a DOWN alert only follows at least 2 failures in a row; no alert is tried more than 3 times; a delivered alert is never also abandoned; every webhook call belongs to a recorded attempt (no hidden or duplicate sends). Probing the scheduler for the same work found one real bug, now fixed with a test: a corrupt `last_checked` value raised inside the scheduler, so every tick failed and no endpoint was checked; it is now treated as never checked. This is evidence for those sequences, not a proof for all.

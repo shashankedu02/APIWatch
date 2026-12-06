@@ -10,5 +10,11 @@ services:
     volumes:
       - apiwatch-data:/data
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 volumes:
   apiwatch-data:

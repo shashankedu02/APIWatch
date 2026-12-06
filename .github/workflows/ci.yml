@@ -62,11 +62,14 @@ jobs:
       - run: docker build -t apiwatch:ci .
       - name: Start, then check API, UI and that the API wins over the UI
         run: |
-          docker run -d --name aw -p 127.0.0.1:8000:8000 apiwatch:ci
+          docker run -d --name aw -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true -v aw-data:/data apiwatch:ci
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/api/health && break; sleep 1; done
           curl -fs http://127.0.0.1:8000/api/health | grep -q '"status":"ok"'
           curl -fs http://127.0.0.1:8000/ | grep -qi '<div id="root"'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/nope)" = 404
           docker exec aw id -u | grep -qv '^0$'
+          # the database must still be writable on a read-only container (only /data and /tmp are writable)
+          curl -fs -X POST http://127.0.0.1:8000/api/endpoints -H 'content-type: application/json' -d '{"name":"ci","url":"https://example.com/"}' | grep -q '"name":"ci"'
+          curl -fs http://127.0.0.1:8000/api/endpoints | grep -q '"name":"ci"'
           docker logs aw | tail -5
 

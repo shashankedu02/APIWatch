@@ -8,7 +8,7 @@ COPY frontend/ ./
 RUN pnpm run build
 
 FROM python:3.13-slim
-ENV PYTHONUNBUFFERED=1 APIWATCH_DB_PATH=/data/apiwatch.db APIWATCH_STATIC_DIR=/app/ui
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 APIWATCH_DB_PATH=/data/apiwatch.db APIWATCH_STATIC_DIR=/app/ui
 WORKDIR /app
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

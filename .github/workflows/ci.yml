@@ -53,3 +53,20 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+
+  docker:
+    name: Docker image builds and serves
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t apiwatch:ci .
+      - name: Start, then check API, UI and that the API wins over the UI
+        run: |
+          docker run -d --name aw -p 127.0.0.1:8000:8000 apiwatch:ci
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/api/health && break; sleep 1; done
+          curl -fs http://127.0.0.1:8000/api/health | grep -q '"status":"ok"'
+          curl -fs http://127.0.0.1:8000/ | grep -qi '<div id="root"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/nope)" = 404
+          docker exec aw id -u | grep -qv '^0$'
+          docker logs aw | tail -5
+

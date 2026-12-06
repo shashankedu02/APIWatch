@@ -1,0 +1,14 @@
+# docker compose up --build   ->   http://127.0.0.1:8000
+# Published on 127.0.0.1 only: APIWatch has no login. Set APIWATCH_SCHEDULER=1 to enable automatic checks.
+services:
+  apiwatch:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      APIWATCH_SCHEDULER: "0"
+    volumes:
+      - apiwatch-data:/data
+    restart: unless-stopped
+volumes:
+  apiwatch-data:

@@ -22,6 +22,16 @@ flowchart LR
 - Response-time charts and history based entirely on recorded checks.
 - An SSRF guard that checks the address it connects to (next section).
 
+## Run with Docker
+
+```bash
+docker compose up --build        # then open http://127.0.0.1:8000
+```
+
+One image builds the web UI and serves it together with the API; the SQLite file lives in the `apiwatch-data` volume. The port is published on `127.0.0.1` only because **APIWatch has no login**: do not expose it to a network. Set `APIWATCH_SCHEDULER=1` in `docker-compose.yml` for automatic checks. The container runs as a non-root user and has a health check.
+
+Verification: `backend/tests/test_static.py` tests the UI serving (the API keeps priority over the UI; off unless `APIWATCH_STATIC_DIR` is set), and the `docker` job in CI builds the image, starts it, and checks `/api/health`, the UI page, a 404 for an unknown API path and a non-root user. I could not run Docker or the backend tests where this was written (no Docker daemon, FastAPI not installed), so those results are CI's, not a local run. Not tested: a real `docker compose up` on a desktop, ARM images.
+
 ## How the SSRF guard works
 
 APIWatch makes requests to URLs a user types in, so the destination must be public. `backend/app/ssrf.py` (standard library only):

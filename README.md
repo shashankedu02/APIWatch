@@ -9,18 +9,34 @@ APIWatch registers public HTTP(S) endpoints, runs on-demand health checks, recor
 ```mermaid
 flowchart LR
  UI[React + Vite] -->|localhost API| API[FastAPI]
- API --> Guard[URL + DNS SSRF guard]
- Guard --> Client[Bounded HTTP client]
+ API --> Guard[URL parse + resolve once + vet every address]
+ Guard --> Client[Pinned client: connects to the vetted IP]
  API --> DB[(SQLite endpoints and checks)]
 ```
 
 ## Features
 
-- Endpoint registration (`GET`, `HEAD`, `POST`) with adjustable 1–30 second timeout.
+- Endpoint registration (`GET`, `HEAD`, `POST`) with adjustable 1-30 second timeout.
 - Manual individual and bulk checks; failures do not stop bulk checks.
 - Availability, status, latency, error, check history, and dashboard statistics.
-- Live response-time charts and result history based entirely on recorded checks.
-- SSRF controls: HTTP(S) only, no credentials in URLs, blocks localhost/private/link-local/reserved/non-public DNS records and known metadata hosts, validates redirect targets, 1 MB response cap, and no response-content execution.
+- Response-time charts and history based entirely on recorded checks.
+- An SSRF guard that checks the address it connects to (next section).
+
+## How the SSRF guard works
+
+APIWatch makes requests to URLs a user types in, so the destination must be public. `backend/app/ssrf.py` (standard library only):
+
+1. **Parse strictly.** Only `http`/`https`; no credentials in the URL; no spaces, control characters or backslashes; port 1-65535; internationalised hostnames converted to ASCII first; a trailing dot ignored. The same parse is used for the request, so a differently-parsing URL trick cannot make the checker and the client disagree.
+2. **Refuse known names** before any lookup: `localhost` and `*.localhost`, `*.internal`, `metadata`, `metadata.google.internal`, `instance-data`.
+3. **Resolve once, check every answer.** Every address returned must be globally routable. Refused: loopback, private, link-local (including `169.254.169.254`), carrier-grade NAT, reserved, multicast, unspecified; IPv4-mapped IPv6 (`::ffff:127.0.0.1`), NAT64, 6to4 and Teredo forms are judged by the IPv4 address they embed or refused. Odd spellings such as `2130706433`, `0x7f000001`, `0177.0.0.1` and `127.1` are caught because the check is on the resolved address, not the text.
+4. **Connect to the address that was checked.** The TCP connection goes to the vetted IP. The original hostname is still used for the `Host` header and for TLS server name and certificate verification. Nothing looks the name up again between the check and the connection, so a DNS answer that changes in between (DNS rebinding) cannot send the request to a private address.
+5. **Redirects are followed by hand**, at most 4, and each hop goes through steps 1-4 again.
+6. Responses are capped at 1 MB, there is an overall time budget, and response content is never executed.
+
+**What this does not do:** it does not restrict destination ports; it cannot make a malicious *public* server harmless; it does not cover other software on the same machine; and it is not a substitute for network egress controls. Run it on a trusted network.
+
+**Tested** (`backend/tests/test_ssrf.py`, offline): 93 cases, including a table of blocked and allowed addresses, URL tricks, odd IP spellings resolved by the real resolver, a resolver that answers public then private (the connection must use the first, and resolve once), redirects to private addresses, redirect loops, size cap, timeout, and real local HTTP and HTTPS servers (self-signed certificates) proving the Host header and certificate name check use the original hostname while the connection uses the pinned IP. A mutation check (connecting by hostname instead of the pinned IP) makes 7 of those tests fail.
+**Not tested:** against real internet hosts, other operating systems' resolvers for odd IP spellings, or IPv6-only networks.
 
 ## API
 
@@ -50,12 +66,8 @@ cd backend; .\.venv\Scripts\python -m pytest -q
 cd frontend; pnpm run build
 ```
 
-Tests exercise health, CRUD, private-target rejection, successful check recording, history/statistics, and bulk-check resilience.
+Backend tests use a temporary database per test and replace DNS and the network, so they run offline and in any order. CI runs lint, the backend tests (Python 3.11 and 3.13) and the frontend type-check and build.
 
 ## Limitations
 
-This is a local manual monitor, not a production scheduler or uptime SLA service. DNS rebinding cannot be eliminated solely in application code; deploy only in a trusted network and retain network egress controls. Browser screenshots are not included because none are fabricated.
-
-## Publish
-
-Create an empty remote repository, then run `git remote add origin <url>`, `git add .`, `git commit -m "feat: build APIWatch"`, and `git push -u origin main`.
+This is a local manual monitor, not a production scheduler or uptime SLA service. It makes no uptime or reliability claim. The SSRF guard's limits are listed above. Screenshots are not included yet; they will be added only from the running app.

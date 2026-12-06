@@ -40,7 +40,19 @@ APIWatch makes requests to URLs a user types in, so the destination must be publ
 
 ## API
 
-`GET /api/health`, `GET/POST /api/endpoints`, `GET/DELETE /api/endpoints/{id}`, `POST /api/endpoints/{id}/check`, `POST /api/check-all`, `GET /api/endpoints/{id}/history`, `GET /api/endpoints/{id}/stats`, `GET /api/dashboard/stats`.
+`GET /api/health`, `GET/POST /api/endpoints`, `GET/DELETE /api/endpoints/{id}`, `POST /api/endpoints/{id}/check`, `POST /api/check-all`, `GET /api/endpoints/{id}/history`, `GET /api/endpoints/{id}/stats`, `GET /api/endpoints/{id}/alerts`, `GET /api/dashboard/stats`.
+
+## Scheduled checks and alerts (opt-in)
+
+Nothing runs in the background by default. To check automatically, start the server with `APIWATCH_SCHEDULER=1` and give an endpoint an `interval_seconds` (30 to 86,400):
+
+- Only endpoints with an interval are scheduled. At most 5 are checked per 5-second tick, most overdue first, and an endpoint is never checked twice at once.
+- Scheduled checks use the same pinned, SSRF-guarded client as manual checks. A check that cannot run (for example a stored URL that no longer passes the guard) is recorded as a failed check; the raw error text is not stored.
+- Add an optional `webhook_url` to be told when the endpoint goes down or recovers. A **down** alert needs 2 consecutive failed checks; there is one down alert per outage and one recovered alert after it. A failed delivery is retried on later checks up to 3 times, then dropped; alerts never queue up.
+- The webhook gets a fixed JSON body (event, endpoint name and URL **without its query string**, time, failure count, last error), as a POST with no redirects followed. The webhook URL passes the SSRF guard when saved and again, address-pinned, every time it is called, so **local and private webhook receivers are refused by design**. The API never returns the webhook URL (it often holds a secret token): only its host.
+- Alert history: `GET /api/endpoints/{id}/alerts`.
+
+What this cannot do: it is a single-process scheduler with no persistence of "next run" across restarts (due times come from the last recorded check), no clustering, and no guarantee that an alert arrives (delivery is best effort). A recovered alert is sent even if the matching down alert never got through. It has not been run against a real chat or paging service.
 
 ## Statistics, and exactly what they mean
 
@@ -81,4 +93,4 @@ Backend tests use a temporary database per test and replace DNS and the network,
 
 ## Limitations
 
-This is a local manual monitor, not a production scheduler or uptime SLA service. It makes no uptime or reliability claim. The SSRF guard's limits are listed above. Screenshots are not included yet; they will be added only from the running app.
+This is a local monitor with an optional small scheduler, not a production scheduler or uptime SLA service. It makes no uptime or reliability claim. The SSRF guard's limits are listed above. Screenshots are not included yet; they will be added only from the running app.

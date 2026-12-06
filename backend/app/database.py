@@ -14,9 +14,19 @@ def connect():
     db = sqlite3.connect(db_path())
     db.row_factory = sqlite3.Row
     db.executescript(
-        """CREATE TABLE IF NOT EXISTS endpoints(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,url TEXT NOT NULL,method TEXT NOT NULL,timeout REAL NOT NULL,created_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY AUTOINCREMENT,endpoint_id INTEGER NOT NULL,timestamp TEXT NOT NULL,status_code INTEGER,response_time_ms REAL,success INTEGER NOT NULL,error_message TEXT,FOREIGN KEY(endpoint_id) REFERENCES endpoints(id) ON DELETE CASCADE); CREATE INDEX IF NOT EXISTS idx_checks_endpoint_time ON checks(endpoint_id,timestamp DESC);"""
+        """CREATE TABLE IF NOT EXISTS endpoints(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,url TEXT NOT NULL,method TEXT NOT NULL,timeout REAL NOT NULL,created_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY AUTOINCREMENT,endpoint_id INTEGER NOT NULL,timestamp TEXT NOT NULL,status_code INTEGER,response_time_ms REAL,success INTEGER NOT NULL,error_message TEXT,FOREIGN KEY(endpoint_id) REFERENCES endpoints(id) ON DELETE CASCADE); CREATE INDEX IF NOT EXISTS idx_checks_endpoint_time ON checks(endpoint_id,timestamp DESC); CREATE TABLE IF NOT EXISTS alert_events(id INTEGER PRIMARY KEY AUTOINCREMENT,endpoint_id INTEGER NOT NULL,kind TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,delivered INTEGER NOT NULL DEFAULT 0,abandoned INTEGER NOT NULL DEFAULT 0,last_error TEXT,FOREIGN KEY(endpoint_id) REFERENCES endpoints(id) ON DELETE CASCADE);"""
     )
+    _migrate(db)
     return db
+
+
+def _migrate(db) -> None:
+    """Add the columns introduced after the first release. Old databases keep working; existing rows get NULL (manual checks only, no webhook)."""
+    have = {r["name"] for r in db.execute("PRAGMA table_info(endpoints)")}
+    if "interval_seconds" not in have:
+        db.execute("ALTER TABLE endpoints ADD COLUMN interval_seconds INTEGER")
+    if "webhook_url" not in have:
+        db.execute("ALTER TABLE endpoints ADD COLUMN webhook_url TEXT")
 
 
 def row(row):
@@ -76,3 +86,28 @@ def prune(days: float, now=None) -> int:
         stale = [r["id"] for r in db.execute("SELECT id, timestamp FROM checks") if datetime.fromisoformat(r["timestamp"]) < datetime.fromisoformat(cutoff)]
         db.executemany("DELETE FROM checks WHERE id=?", [(i,) for i in stale])
         return len(stale)
+
+
+def last_alert(endpoint_id: int):
+    with connect() as db:
+        return row(db.execute("SELECT * FROM alert_events WHERE endpoint_id=? ORDER BY id DESC LIMIT 1", (endpoint_id,)).fetchone())
+
+
+def record_alert(endpoint_id: int, kind: str, now: str) -> int:
+    with connect() as db:
+        return db.execute("INSERT INTO alert_events(endpoint_id,kind,created_at,updated_at) VALUES(?,?,?,?)", (endpoint_id, kind, now, now)).lastrowid
+
+
+def update_alert(alert_id: int, *, delivered: bool, error: str | None, abandoned: bool, now: str) -> None:
+    with connect() as db:
+        db.execute("UPDATE alert_events SET attempts=attempts+1,delivered=?,last_error=?,abandoned=?,updated_at=? WHERE id=?", (int(delivered), error, int(abandoned), now, alert_id))
+
+
+def alerts_for(endpoint_id: int, limit: int = 50):
+    with connect() as db:
+        return [row(x) for x in db.execute("SELECT * FROM alert_events WHERE endpoint_id=? ORDER BY id DESC LIMIT ?", (endpoint_id, limit))]
+
+
+def mark_abandoned(alert_id: int, now: str) -> None:
+    with connect() as db:
+        db.execute("UPDATE alert_events SET abandoned=1,updated_at=? WHERE id=?", (now, alert_id))

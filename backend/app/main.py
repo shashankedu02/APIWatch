@@ -11,6 +11,7 @@ from . import alerts, database, scheduler
 from . import stats as statistics
 from .security import validate_url
 from .services import check
+from .static import mount_static
 
 
 @asynccontextmanager
@@ -152,3 +153,6 @@ def clear_history():
     with database.connect() as db:
         db.execute("DELETE FROM checks")
     return {"message": "History cleared"}
+
+
+mount_static(app)  # keep last: the API routes above must match first

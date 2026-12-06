@@ -36,6 +36,8 @@ APIWatch makes requests to URLs a user types in, so the destination must be publ
 **What this does not do:** it does not restrict destination ports; it cannot make a malicious *public* server harmless; it does not cover other software on the same machine; and it is not a substitute for network egress controls. Run it on a trusted network.
 
 **Tested** (`backend/tests/test_ssrf.py`, offline): 93 cases, including a table of blocked and allowed addresses, URL tricks, odd IP spellings resolved by the real resolver, a resolver that answers public then private (the connection must use the first, and resolve once), redirects to private addresses, redirect loops, size cap, timeout, and real local HTTP and HTTPS servers (self-signed certificates) proving the Host header and certificate name check use the original hostname while the connection uses the pinned IP. A mutation check (connecting by hostname instead of the pinned IP) makes 7 of those tests fail.
+
+**Fuzzed** (`backend/tests/test_ssrf_fuzz.py`, fixed seeds): every spelling of 14 internal IPv4 addresses (decimal, hex, octal, shortened, trailing dot, IPv4-mapped, NAT64 and 6to4 IPv6) is refused through the real system resolver; 6,000 random hostile URLs only ever give a refusal or a public, ASCII-hosted target and each takes under 0.25 s; mixed public/internal DNS answers are refused in either order. It found no bypass. This is evidence for those inputs, not a proof.
 **Not tested:** against real internet hosts, other operating systems' resolvers for odd IP spellings, or IPv6-only networks.
 
 ## API

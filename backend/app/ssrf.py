@@ -175,6 +175,8 @@ def fetch(
     ssl_context: ssl.SSLContext | None = None,
     max_bytes: int = MAX_BYTES,
     max_redirects: int = MAX_REDIRECTS,
+    body: bytes | None = None,
+    content_type: str | None = None,
 ) -> FetchResult:
     """Request `url` with the address pinned at every hop. Never raises for network or policy problems: they come back as `error`."""
     deadline = time.monotonic() + timeout
@@ -194,7 +196,10 @@ def fetch(
         conn: http.client.HTTPConnection
         conn = _PinnedHTTPS(target, remaining, opener, context) if target.scheme == "https" else _PinnedHTTP(target, remaining, opener)
         try:
-            conn.request(method, target.path, headers={"User-Agent": USER_AGENT, "Accept": "*/*", "Connection": "close"})
+            headers = {"User-Agent": USER_AGENT, "Accept": "*/*", "Connection": "close"}
+            if body is not None and content_type:
+                headers["Content-Type"] = content_type  # the only caller-supplied header: Host and the like cannot be overridden
+            conn.request(method, target.path, body=body, headers=headers)
             response = conn.getresponse()
             status = response.status
             total = 0

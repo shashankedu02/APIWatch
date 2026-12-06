@@ -366,3 +366,54 @@ def test_https_rejects_an_untrusted_certificate(certs):
         assert result.status is None and "SSL" in (result.error or ""), result
     finally:
         server.shutdown()
+
+
+class PostEcho(BaseHTTPRequestHandler):
+    seen: list = []
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        PostEcho.seen.append((self.headers.get("Host"), self.headers.get("Content-Type"), self.rfile.read(length)))
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def test_post_body_and_content_type_reach_the_pinned_ip_with_the_original_host_header():
+    PostEcho.seen = []
+    server, port = serve(PostEcho)
+    try:
+        result = fetch(f"http://hook.test:{port}/in", "POST", body=b'{"a":1}', content_type="application/json", **local())
+        assert (result.status, result.error) == (204, None)
+        assert PostEcho.seen == [(f"hook.test:{port}", "application/json", b'{"a":1}')]
+        assert result.hops == ["hook.test -> 127.0.0.1"]
+    finally:
+        server.shutdown()
+
+
+def test_post_redirect_is_not_followed_when_redirects_are_off():
+    class Redirect(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(307)
+            self.send_header("Location", "http://169.254.169.254/latest/meta-data/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server, port = serve(Redirect)
+    try:
+        result = fetch(f"http://hook.test:{port}/in", "POST", body=b"{}", content_type="application/json", max_redirects=0, **local())
+        assert result.error == "Too many redirects." and result.hops == ["hook.test -> 127.0.0.1"]  # the metadata address was never contacted
+    finally:
+        server.shutdown()
+
+
+def test_a_body_to_a_private_address_is_never_sent():
+    result = fetch("http://hook.test/in", "POST", body=b"secret", content_type="application/json", resolver=lambda h, p: ["10.0.0.5"])
+    assert result.error and result.hops == []

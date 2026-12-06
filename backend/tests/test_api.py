@@ -1,5 +1,7 @@
 """HTTP API behaviour. DNS and the network are replaced, so these run offline and in any order."""
 
+import ipaddress
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,9 +13,18 @@ client = TestClient(app)
 PUBLIC = "93.184.216.34"
 
 
+def fake_dns(host, port):
+    """Names resolve to a public address; an IP literal resolves to itself, as with the real resolver."""
+    try:
+        ipaddress.ip_address(host)
+        return [host]
+    except ValueError:
+        return [PUBLIC]
+
+
 @pytest.fixture(autouse=True)
 def public_dns(monkeypatch):
-    monkeypatch.setattr("app.security.resolver", lambda host, port: [PUBLIC])
+    monkeypatch.setattr("app.security.resolver", fake_dns)
 
 
 def add(name="Public", url="https://example.com", **extra):

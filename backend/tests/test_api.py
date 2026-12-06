@@ -1,24 +1,108 @@
+"""HTTP API behaviour. DNS and the network are replaced, so these run offline and in any order."""
+
+import pytest
 from fastapi.testclient import TestClient
-from app.main import app
-from app import database
+
 import app.services as services
-client=TestClient(app)
-def reset():
- with database.connect() as db:db.execute('DELETE FROM checks');db.execute('DELETE FROM endpoints')
-def test_health_and_crud(monkeypatch):
- reset();assert client.get('/api/health').status_code==200
- monkeypatch.setattr('app.security.socket.getaddrinfo',lambda *x,**y:[(None,None,None,None,('8.8.8.8',0))])
- r=client.post('/api/endpoints',json={'name':'Google DNS','url':'https://example.com','method':'GET','timeout':2});assert r.status_code==201;id=r.json()['id'];assert len(client.get('/api/endpoints').json())==1;assert client.delete(f'/api/endpoints/{id}').status_code==204
-def test_blocks_private_targets():
- assert client.post('/api/endpoints',json={'name':'bad','url':'http://127.0.0.1','method':'GET'}).status_code==422
-def test_check_and_stats(monkeypatch):
- reset();monkeypatch.setattr('app.security.socket.getaddrinfo',lambda *x,**y:[(None,None,None,None,('8.8.8.8',0))]);id=client.post('/api/endpoints',json={'name':'Public','url':'https://example.com'}).json()['id']
- async def fake(item):
-  with database.connect() as db:db.execute("INSERT INTO checks(endpoint_id,timestamp,status_code,response_time_ms,success,error_message) VALUES(?,?,?,?,?,?)",(item['id'],'2026-01-01T00:00:00Z',200,12.3,1,None))
-  return {'endpoint_id':item['id'],'success':True}
- monkeypatch.setattr('app.main.check',fake);assert client.post(f'/api/endpoints/{id}/check').status_code==200;assert client.get(f'/api/endpoints/{id}/history').json();assert client.get('/api/dashboard/stats').json()['healthy_endpoints']==1
-def test_check_all_resilience(monkeypatch):
- reset();monkeypatch.setattr('app.security.socket.getaddrinfo',lambda *x,**y:[(None,None,None,None,('8.8.8.8',0))])
- for name in ['a','b']:client.post('/api/endpoints',json={'name':name,'url':'https://example.com'})
- async def bad(item):raise RuntimeError('boom')
- monkeypatch.setattr('app.main.check',bad);assert len(client.post('/api/check-all').json())==2
+from app import database, ssrf
+from app.main import app
+
+client = TestClient(app)
+PUBLIC = "93.184.216.34"
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch):
+    monkeypatch.setattr("app.security.resolver", lambda host, port: [PUBLIC])
+
+
+def add(name="Public", url="https://example.com", **extra):
+    return client.post("/api/endpoints", json={"name": name, "url": url, **extra})
+
+
+def test_health_and_crud():
+    assert client.get("/api/health").status_code == 200
+    created = add("Docs", "https://example.com", timeout=2)
+    assert created.status_code == 201
+    endpoint_id = created.json()["id"]
+    assert len(client.get("/api/endpoints").json()) == 1
+    assert client.get(f"/api/endpoints/{endpoint_id}").json()["name"] == "Docs"
+    assert client.delete(f"/api/endpoints/{endpoint_id}").status_code == 204
+    assert client.delete(f"/api/endpoints/{endpoint_id}").status_code == 404
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1", "http://localhost", "http://169.254.169.254/latest", "ftp://example.com", "http://u:p@example.com"])
+def test_blocked_targets_are_rejected_with_422(url):
+    assert add("bad", url).status_code == 422
+
+
+def test_private_dns_answer_is_rejected(monkeypatch):
+    monkeypatch.setattr("app.security.resolver", lambda host, port: ["10.0.0.7"])
+    response = add("internal", "https://intranet.example.com")
+    assert response.status_code == 422 and "Private" in response.json()["detail"]
+
+
+def test_input_validation():
+    assert add("", "https://example.com").status_code == 422
+    assert add("x", "https://example.com", timeout=0).status_code == 422
+    assert add("x", "https://example.com", timeout=31).status_code == 422
+    assert add("x", "https://example.com", method="DELETE").status_code == 422
+
+
+def test_check_records_a_successful_result(monkeypatch):
+    endpoint_id = add().json()["id"]
+    seen = {}
+
+    def fake_fetch(url, method, timeout, **kwargs):
+        seen.update(url=url, method=method, timeout=timeout)
+        return ssrf.FetchResult(200, None, [f"example.com -> {PUBLIC}"], url)
+
+    monkeypatch.setattr(services.ssrf, "fetch", fake_fetch)
+    body = client.post(f"/api/endpoints/{endpoint_id}/check").json()
+    assert body["success"] is True and body["status_code"] == 200 and body["error_message"] is None
+    assert seen == {"url": "https://example.com", "method": "GET", "timeout": 5}
+    assert client.get(f"/api/endpoints/{endpoint_id}/history").json()[0]["status_code"] == 200
+    stats = client.get("/api/dashboard/stats").json()
+    assert stats["healthy_endpoints"] == 1 and stats["success_count"] == 1
+
+
+def test_check_records_failures_and_server_errors(monkeypatch):
+    endpoint_id = add().json()["id"]
+    monkeypatch.setattr(services.ssrf, "fetch", lambda *a, **k: ssrf.FetchResult(503, None, [], "u"))
+    assert client.post(f"/api/endpoints/{endpoint_id}/check").json()["success"] is False
+    monkeypatch.setattr(services.ssrf, "fetch", lambda *a, **k: ssrf.FetchResult(None, "ConnectionRefusedError: x", [], "u"))
+    failed = client.post(f"/api/endpoints/{endpoint_id}/check").json()
+    assert failed["success"] is False and failed["error_message"].startswith("ConnectionRefusedError")
+    assert client.get("/api/dashboard/stats").json()["failure_count"] == 2
+
+
+def test_stored_url_that_becomes_private_is_refused_at_check_time(monkeypatch):
+    endpoint_id = add().json()["id"]
+    monkeypatch.setattr("app.security.resolver", lambda host, port: ["127.0.0.1"])  # DNS changed after registration
+    fetched = []
+    monkeypatch.setattr(services.ssrf, "fetch", lambda *a, **k: fetched.append(1))
+    assert client.post(f"/api/endpoints/{endpoint_id}/check").status_code == 422
+    assert fetched == [], "no request may be made once the address is no longer public"
+
+
+def test_check_all_survives_one_failing_endpoint(monkeypatch):
+    for name in ("a", "b"):
+        add(name)
+
+    async def boom(item):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.main.check", boom)
+    results = client.post("/api/check-all").json()
+    assert len(results) == 2 and all(r["success"] is False for r in results)
+
+
+def test_unknown_ids_return_404():
+    assert client.get("/api/endpoints/999").status_code == 404
+    assert client.post("/api/endpoints/999/check").status_code == 404
+    assert client.get("/api/endpoints/999/history").status_code == 404
+
+
+def test_each_test_gets_its_own_database(tmp_path):
+    assert str(database.db_path()).startswith(str(tmp_path))
+    assert client.get("/api/endpoints").json() == []

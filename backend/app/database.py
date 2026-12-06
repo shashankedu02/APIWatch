@@ -46,3 +46,33 @@ def history(id=None):
             sql += " WHERE endpoint_id=?"
             args = (id,)
         return [row(x) for x in db.execute(sql + " ORDER BY timestamp DESC LIMIT 200", args)]
+
+
+STATS_MAX_CHECKS = 20000  # newest checks read for statistics; keeps the work bounded
+
+
+def checks_for(id: int, limit: int = STATS_MAX_CHECKS):
+    with connect() as db:
+        return [row(x) for x in db.execute("SELECT * FROM checks WHERE endpoint_id=? ORDER BY timestamp DESC LIMIT ?", (id, limit))]
+
+
+def retention_days() -> float | None:
+    """APIWATCH_RETENTION_DAYS: delete checks older than this many days. Unset or invalid means keep everything."""
+    raw = os.environ.get("APIWATCH_RETENTION_DAYS")
+    try:
+        days = float(raw) if raw else None
+    except ValueError:
+        return None
+    return days if days and days > 0 else None
+
+
+def prune(days: float, now=None) -> int:
+    """Delete checks older than `days`. Returns how many were deleted."""
+    from datetime import datetime, timedelta, timezone
+
+    cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+    with connect() as db:
+        # Compare parsed times, not strings: isoformat() drops the fraction when it is zero.
+        stale = [r["id"] for r in db.execute("SELECT id, timestamp FROM checks") if datetime.fromisoformat(r["timestamp"]) < datetime.fromisoformat(cutoff)]
+        db.executemany("DELETE FROM checks WHERE id=?", [(i,) for i in stale])
+        return len(stale)

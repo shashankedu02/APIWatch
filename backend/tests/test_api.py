@@ -117,3 +117,21 @@ def test_unknown_ids_return_404():
 def test_each_test_gets_its_own_database(tmp_path):
     assert str(database.db_path()).startswith(str(tmp_path))
     assert client.get("/api/endpoints").json() == []
+
+
+def test_endpoint_stats_from_recorded_checks():
+    from datetime import datetime, timedelta, timezone
+
+    endpoint_id = add("Docs").json()["id"]
+    assert client.get(f"/api/endpoints/{endpoint_id}/stats").json()["windows"]["1h"]["availability_percent"] is None  # no checks yet: not 100
+    now = datetime.now(timezone.utc)
+    rows = [(now - timedelta(minutes=m), code, ms, int(ok)) for m, code, ms, ok in [(5, 200, 100.0, True), (10, 200, 300.0, True), (15, 500, 50.0, False), (20, 200, 200.0, True)]]
+    with database.connect() as db:
+        for t, code, ms, ok in rows:
+            db.execute("INSERT INTO checks(endpoint_id,timestamp,status_code,response_time_ms,success,error_message) VALUES(?,?,?,?,?,NULL)", (endpoint_id, t.isoformat(), code, ms, ok))
+    body = client.get(f"/api/endpoints/{endpoint_id}/stats").json()
+    hour = body["windows"]["1h"]
+    assert (hour["checks"], hour["successes"], hour["availability_percent"]) == (4, 3, 75.0)
+    assert hour["p50_ms"] == 200.0 and hour["p95_ms"] == 300.0
+    assert len(body["incidents"]) == 1 and body["incidents"][0]["ongoing"] is False
+    assert client.get("/api/endpoints/9999/stats").status_code == 404

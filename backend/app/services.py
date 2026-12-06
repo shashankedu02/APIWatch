@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from time import perf_counter
 
 from . import security, ssrf
-from .database import connect
+from .database import connect, prune, retention_days
 
 MAX_BYTES = ssrf.MAX_BYTES
 
@@ -28,6 +28,9 @@ async def check(item: dict) -> dict:
             "INSERT INTO checks(endpoint_id,timestamp,status_code,response_time_ms,success,error_message) VALUES(?,?,?,?,?,?)",
             (item["id"], timestamp, result.status, elapsed, int(success), result.error),
         )
+    days = retention_days()
+    if days:
+        prune(days)
     return {
         "endpoint_id": item["id"],
         "timestamp": timestamp,

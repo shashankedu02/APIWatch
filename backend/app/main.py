@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from . import database
+from . import stats as statistics
 from .security import validate_url
 from .services import check
 
@@ -79,6 +80,13 @@ def endpoint_history(id: int):
     if not database.endpoint(id):
         raise HTTPException(404, "Endpoint not found.")
     return database.history(id)
+
+
+@app.get("/api/endpoints/{id}/stats")
+def endpoint_stats(id: int):
+    if not database.endpoint(id):
+        raise HTTPException(404, "Endpoint not found.")
+    return statistics.summarize(database.checks_for(id))
 
 
 @app.get("/api/dashboard/stats")

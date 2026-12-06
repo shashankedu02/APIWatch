@@ -117,3 +117,14 @@ def test_enabled_only_when_asked(monkeypatch):
     assert scheduler.enabled() is True
     monkeypatch.setenv("APIWATCH_SCHEDULER", "yes")
     assert scheduler.enabled() is False
+
+
+def test_an_unreadable_last_checked_does_not_stop_the_other_endpoints():
+    """Found by probing: a corrupt timestamp made pick_due raise, so every tick failed and nothing was ever checked."""
+    endpoints = [{"id": 1, "interval_seconds": 60, "last_checked": "garbage"}, ep(2, 60, last=999)]
+    assert [e["id"] for e in scheduler.pick_due(endpoints, NOW)] == [1, 2]  # the broken one counts as never checked
+
+
+def test_a_last_check_in_the_future_is_not_due():
+    future = {"id": 1, "interval_seconds": 60, "last_checked": (NOW + timedelta(hours=1)).isoformat()}
+    assert scheduler.pick_due([future], NOW) == []

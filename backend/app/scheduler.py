@@ -42,7 +42,10 @@ def pick_due(endpoints: list[dict[str, Any]], now: datetime, limit: int = MAX_PE
         if not interval or interval < MIN_INTERVAL_SECONDS or e["id"] in _in_flight:
             continue
         last = e.get("last_checked")
-        overdue = float("inf") if not last else (now - parse_time(last)).total_seconds() - interval
+        try:
+            overdue = float("inf") if not last else (now - parse_time(last)).total_seconds() - interval
+        except (TypeError, ValueError):  # an unreadable timestamp must not stop every other endpoint: treat it as never checked
+            overdue = float("inf")
         if overdue >= 0:
             due.append((overdue, e))
     due.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
